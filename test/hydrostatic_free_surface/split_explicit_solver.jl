@@ -549,6 +549,21 @@ end
         @test model.clock.iteration == 1
     end
 
+    @testset "Reconstruction weights take the grid's float type" begin
+        grid = RectilinearGrid(CPU(), Float32; size=(4, 4, 2), extent=(1000, 1000, 100), topology=(Periodic, Periodic, Bounded))
+        free_surface = SplitExplicitFreeSurface(grid; substeps=4, slow_forcing=ProgressiveSlowForcing())
+        model = HydrostaticFreeSurfaceModel(grid; timestepper=:SplitRungeKutta3, free_surface, tracers=(), buoyancy=nothing)
+        sf = model.free_surface.slow_forcing
+
+        for stage in 1:3
+            _, _, w = stage_reconstruction(sf, model.timestepper, stage, 10.0)
+            @test eltype(w[1]) == Float32
+        end
+
+        time_step!(model, 10)
+        @test model.clock.iteration == 1
+    end
+
     @testset "Model integration and tracer constancy" begin
         underlying = RectilinearGrid(size=(16, 8, 8), x=(0, 2e5), y=(0, 1e5),
                                      topology=(Periodic, Periodic, Bounded),

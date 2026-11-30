@@ -488,16 +488,26 @@ function iterate_split_explicit!(free_surface, grid, GUⁿ, GVⁿ, Δτᴮ, Δt,
 
     # The substepper holds device values that do not root the fields they point into.
     GC.@preserve free_surface GUⁿ GVⁿ Gᵁᶜ Gⱽᶜ F begin
-        for substep in 1:Nsubsteps
-            @inbounds averaging_weight = weights[substep]
-            @inbounds transport_weight = transport_weights[substep]
-            sᵐ = (substep - oneunit(substep) / 2) * Δτᴮ   # MIDPOINT of the substep, measured from tⁿ
-            substep_clock = barotropic_substep_clock(clock, start_time, substep, Δτᴮ)
-            halo_exchange = exchange_halos(free_surface, substep, exchange_interval)
+        barotropic_substeps!(timestepper, substepper, free_surface, arch, clock, start_time, Δτᴮ,
+                             weights, transport_weights, exchange_interval, Nsubsteps)
+    end
 
-            exchange_extended_halos!(free_surface, halo_exchange)
-            barotropic_substep!(timestepper, substepper, arch, substep_clock, averaging_weight, transport_weight, sᵐ, halo_exchange)
-        end
+    return nothing
+end
+
+# Function barrier: looping in the function that builds the substepper makes the CPU launches box their arguments
+function barotropic_substeps!(timestepper, substepper, free_surface, arch, clock, start_time, Δτᴮ,
+                              weights, transport_weights, exchange_interval, Nsubsteps)
+
+    for substep in 1:Nsubsteps
+        @inbounds averaging_weight = weights[substep]
+        @inbounds transport_weight = transport_weights[substep]
+        sᵐ = (substep - oneunit(substep) / 2) * Δτᴮ   # MIDPOINT of the substep, measured from tⁿ
+        substep_clock = barotropic_substep_clock(clock, start_time, substep, Δτᴮ)
+        halo_exchange = exchange_halos(free_surface, substep, exchange_interval)
+
+        exchange_extended_halos!(free_surface, halo_exchange)
+        barotropic_substep!(timestepper, substepper, arch, substep_clock, averaging_weight, transport_weight, sᵐ, halo_exchange)
     end
 
     return nothing

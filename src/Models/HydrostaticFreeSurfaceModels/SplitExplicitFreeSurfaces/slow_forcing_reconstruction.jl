@@ -94,7 +94,9 @@ function materialize_slow_forcing(sf::ProgressiveSlowForcing, grid, u_bcs, v_bcs
     Gᵁ = ntuple(n -> Field{Face, Center, Nothing}(grid, boundary_conditions = u_bcs), N)
     Gⱽ = ntuple(n -> Field{Center, Face, Nothing}(grid, boundary_conditions = v_bcs), N)
     pressure_gradient = materialize_pressure_gradient(sf.pressure_gradient, grid, u_bcs, v_bcs)
-    return ProgressiveSlowForcing(Gᵁ, Gⱽ, pressure_gradient, sf.weights, sf.frozen, sf.nodes)
+    FT = eltype(grid)
+    weights = map(w -> map(wₖ -> map(x -> convert(FT, x), wₖ), w), sf.weights)
+    return ProgressiveSlowForcing(Gᵁ, Gⱽ, pressure_gradient, weights, sf.frozen, sf.nodes)
 end
 
 materialize_pressure_gradient(::Nothing, args...) = nothing
@@ -176,7 +178,10 @@ end
 Restore the units of the stored dimensionless weights: the `k`-th coefficient of `F(s) = F₀ + F₁ s + F₂ s²`
 carries `1/time^(k-1)`, so `Δt` enters only through that power.
 """
-@inline scale_reconstruction_weights(w::NTuple{3, Any}, Δt) = ntuple(k -> map(x -> x / Δt^(k - 1), w[k]), Val(3))
+@inline function scale_reconstruction_weights(w::NTuple{3, NTuple{N, FT}}, Δt) where {N, FT}
+    Δt = convert(FT, Δt)
+    return ntuple(k -> map(x -> x / Δt^(k - 1), w[k]), Val(3))
+end
 
 #####
 ##### Evaluation inside the substep kernel
@@ -285,9 +290,9 @@ end
 # Anything that is not a multi-stage scheme has no stage values to reconstruct from.
 @inline stage_reconstruction(sf::ProgressiveSlowForcing, timestepper, stage, Δτ::FT) where FT = (nothing, nothing, zero_reconstruction_weights(Val(length(sf.Gᵁ)), FT))
 
-@inline function stage_reconstruction(sf::ProgressiveSlowForcing, ts::MultiStageTimeStepper, stage, Δτ::FT) where FT
-    @inbounds sf.frozen[stage] && return (nothing, nothing, zero_reconstruction_weights(Val(length(sf.Gᵁ)), FT))
+@inline function stage_reconstruction(sf::ProgressiveSlowForcing, ts::MultiStageTimeStepper, stage, Δτ)
     @inbounds w̃ = sf.weights[stage]
+    @inbounds sf.frozen[stage] && return (nothing, nothing, w̃)  # frozen stages store zero weights
     w = scale_reconstruction_weights(w̃, reconstruction_timestep(ts, stage, Δτ))
     Gᵁᶜ, Gⱽᶜ = stage_values(sf.pressure_gradient, sf, stage)
     return (Gᵁᶜ, Gⱽᶜ, w)
