@@ -2,6 +2,10 @@ using Oceananigans: fields
 using Oceananigans.Grids: Flat, topology
 using Oceananigans.Models.HydrostaticFreeSurfaceModels: HydrostaticFreeSurfaceModel
 
+# The velocities that advect tracers
+dissipation_velocities(model) = model.velocities
+dissipation_velocities(model::HydrostaticFreeSurfaceModel) = model.transport_velocities
+
 # Store advective and diffusive fluxes for dissipation computation
 function cache_fluxes!(dissipation, model, tracer_name)
     grid = model.grid
@@ -12,7 +16,7 @@ function cache_fluxes!(dissipation, model, tracer_name)
 
     Uⁿ   = dissipation.previous_state.Uⁿ
     Uⁿ⁻¹ = dissipation.previous_state.Uⁿ⁻¹
-    U    = model isa HydrostaticFreeSurfaceModel ? model.transport_velocities : model.velocities
+    U    = dissipation_velocities(model)
     timestepper = model.timestepper
     stage = model.clock.stage
 
@@ -39,7 +43,7 @@ function cache_fluxes!(dissipation, model, tracer_name::Symbol, tracer_id)
     cⁿ⁻¹ = dissipation.previous_state.cⁿ⁻¹
 
     grid = model.grid
-    U = model isa HydrostaticFreeSurfaceModel ? model.transport_velocities : model.velocities
+    U = dissipation_velocities(model)
     params = flux_parameters(grid)
     stage  = model.clock.stage
     timestepper = model.timestepper

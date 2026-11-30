@@ -3,7 +3,8 @@ using Oceananigans: AbstractModel
 using Oceananigans.Architectures: architecture
 using Oceananigans.BoundaryConditions: FieldBoundaryConditions, fill_halo_regions!, regularize_field_boundary_conditions
 using Oceananigans.Fields: XFaceField, YFaceField
-using Oceananigans.TimeSteppers: QuasiAdamsBashforth2TimeStepper, SplitRungeKuttaTimeStepper
+using Oceananigans.TimeSteppers: QuasiAdamsBashforth2TimeStepper, SplitRungeKuttaTimeStepper, SSPRungeKutta3TimeStepper,
+                                 MultiStageTimeStepper
 using Oceananigans.Utils: launch!
 
 """
@@ -87,15 +88,23 @@ function compute_coriolis_prognostic_tendencies!(coriolis::DGS, model)
     return nothing
 end
 
-@kernel function _rk_substep_velocity_deviations!(δu, δv, δu⁰, δv⁰, Gδu, Gδv, Δτ)
+# δᵐ = a δ⁰ + b (δᵐ⁻¹ + Δt Gδ): split Runge-Kutta restarts from δ⁰ (a = 1, b = 0), SSP blends with it
+@kernel function _rk_substep_velocity_deviations!(δu, δv, δu⁰, δv⁰, Gδu, Gδv, a, b, Δt)
     i, j, k = @index(Global, NTuple)
     @inbounds begin
-        δu[i, j, k] = δu⁰[i, j, k] + Δτ * Gδu[i, j, k]
-        δv[i, j, k] = δv⁰[i, j, k] + Δτ * Gδv[i, j, k]
+        δu[i, j, k] = a * δu⁰[i, j, k] + b * δu[i, j, k] + Δt * Gδu[i, j, k]
+        δv[i, j, k] = a * δv⁰[i, j, k] + b * δv[i, j, k] + Δt * Gδv[i, j, k]
     end
 end
 
-function step_coriolis_prognostics!(coriolis::DGS, model::AbstractModel{<:SplitRungeKuttaTimeStepper}, Δτ)
+@inline deviation_stage_weights(::SplitRungeKuttaTimeStepper, stage, Δτ) = (1, 0, Δτ)
+
+@inline function deviation_stage_weights(ts::SSPRungeKutta3TimeStepper, stage, Δt)
+    a, b = ts.coefficients[stage]
+    return (a, b, b * Δt)
+end
+
+function step_coriolis_prognostics!(coriolis::DGS, model::AbstractModel{<:MultiStageTimeStepper}, Δτ)
     δ  = coriolis.scheme.velocity_deviations
     Gδ = coriolis.scheme.tendencies
     δ⁰ = coriolis.scheme.timestepper_cache
@@ -107,7 +116,8 @@ function step_coriolis_prognostics!(coriolis::DGS, model::AbstractModel{<:SplitR
         parent(δ⁰.v) .= parent(δ.v)
     end
 
-    launch!(architecture(grid), grid, :xyz, _rk_substep_velocity_deviations!, δ.u, δ.v, δ⁰.u, δ⁰.v, Gδ.u, Gδ.v, convert(eltype(grid), Δτ))
+    a, b, Δt = convert.(eltype(grid), deviation_stage_weights(model.timestepper, model.clock.stage, Δτ))
+    launch!(architecture(grid), grid, :xyz, _rk_substep_velocity_deviations!, δ.u, δ.v, δ⁰.u, δ⁰.v, Gδ.u, Gδ.v, a, b, Δt)
     fill_halo_regions!(δ)
 
     return nothing

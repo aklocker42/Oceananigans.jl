@@ -228,6 +228,9 @@ end
 # The time step of the substep in progress. The split Runge-Kutta steppers record Δt / β of the stage on the clock
 # before the stage; `QuasiAdamsBashforth2` records its step after it, so `last_Δt` is the step before
 substep_time_step(::SplitRungeKuttaTimeStepper, clock) = clock.last_stage_Δt
+
+# SSP stage m enters tⁿ⁺¹ with the weight bₘ times the b of every later stage, the weight its tendency correction gets
+substep_time_step(ts::SSPRungeKutta3TimeStepper, clock) = last(ts.coefficients[clock.stage]) * clock.last_stage_Δt
 substep_time_step(::QuasiAdamsBashforth2TimeStepper, clock) = clock.last_Δt
 
 # Executed at the `TracerTendencyCallsite` of every substep
